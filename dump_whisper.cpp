@@ -248,11 +248,15 @@ int main(int argc, char** argv) {
         // earlier graph stay valid (and keep distinct addresses) while the next one is built.
         capture_graph(cap, whisper_build_graph_conv(*ctx, *st));
         capture_graph(cap, whisper_build_graph_encoder(*ctx, *st));
+        cgraph::ProducerMeta whisper_producer;
+        whisper_producer.project = "whisper.cpp";
+        whisper_producer.source = "whisper.cpp";
         if (split_cross) {
+            whisper_producer.flags["split_cross"] = "1";
             // Stop at the encoder output (embd_enc, [n_state, n_audio_ctx]); the cross K/V
             // projection becomes its own artifact that takes embd_enc as an input.
             const std::string out = prefix + ".encoder.json";
-            cgraph::write_json(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0);
+            cgraph::write_json(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0, {}, whisper_producer);
             cgraph::report(cap, "whisper encoder (conv + encoder)");
             printf("wrote %s\n\n", out.c_str());
 
@@ -269,13 +273,13 @@ int main(int argc, char** argv) {
             st->embd_enc = enc_out;
             ggml_free(leaf_ctx);
             const std::string cross_out = prefix + ".cross.json";
-            cgraph::write_json(cross, cross_out, model_path, "whisper-cross", /*n_tokens=*/0, /*n_kv=*/0);
+            cgraph::write_json(cross, cross_out, model_path, "whisper-cross", /*n_tokens=*/0, /*n_kv=*/0, {}, whisper_producer);
             cgraph::report(cross, "whisper cross-attention K/V");
             printf("wrote %s\n\n", cross_out.c_str());
         } else {
             capture_graph(cap, whisper_build_graph_cross(*ctx, *st));
             const std::string out = prefix + ".encoder.json";
-            cgraph::write_json(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0);
+            cgraph::write_json(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0, {}, whisper_producer);
             cgraph::report(cap, "whisper encoder (conv + encoder + cross K/V)");
             printf("wrote %s\n\n", out.c_str());
         }
@@ -301,9 +305,15 @@ int main(int argc, char** argv) {
         cgraph::Capture cap;
         const char* cross_qk_env = getenv("CROSS_QK");
         capture_decoder(cap, gf, *st, n_tokens, scratch, cross_qk_env && cross_qk_env[0] == '1');
+        cgraph::ProducerMeta dec_producer;
+        dec_producer.project = "whisper.cpp";
+        dec_producer.source = "whisper.cpp";
+        if (cross_qk_env && cross_qk_env[0] == '1') {
+            dec_producer.flags["cross_qk"] = "1";
+        }
         const std::string out = prefix + ".decoder.json";
         cgraph::write_json(cap, out, model_path, "whisper-decoder", n_tokens,
-                           static_cast<int>(st->kv_self.size));
+                           static_cast<int>(st->kv_self.size), {}, dec_producer);
         cgraph::report(cap, "whisper decoder (1 token)");
         printf("kv cells     : %d (positions < n_text_ctx = %d)\n", st->kv_self.size,
                hp.n_text_ctx);

@@ -1,4 +1,4 @@
-// Shared cgraph capture: turns a live ggml graph into the declarative "ov-cgraph-v1" artifact.
+// Shared cgraph capture: turns a live ggml graph into the declarative "ov-cgraph-v2" artifact.
 // Used by dump_cgraph (llama_context::cb_eval) and dump_vision (mtmd_context_params::cb_eval),
 // both of which hand over each node once, with full metadata, before it is computed.
 #pragma once
@@ -372,17 +372,67 @@ inline void json_escape(FILE* f, const std::string& s) {
     }
 }
 
+struct ProducerMeta {
+    std::string project = "unknown";
+    std::string source = "llama.cpp cb_eval";
+    std::string commit =
+#ifdef OV_CGRAPH_PRODUCER_COMMIT
+        OV_CGRAPH_PRODUCER_COMMIT;
+#else
+        "unknown";
+#endif
+    std::string ggml_version =
+#ifdef OV_CGRAPH_GGML_VERSION
+        OV_CGRAPH_GGML_VERSION;
+#else
+        "unknown";
+#endif
+    std::string generator_commit =
+#ifdef OV_CGRAPH_GENERATOR_COMMIT
+        OV_CGRAPH_GENERATOR_COMMIT;
+#else
+        "unknown";
+#endif
+    std::map<std::string, std::string> flags;
+};
+
 inline void write_json(const Capture& cap, const std::string& path, const std::string& model,
                 const std::string& arch, int n_tokens, int n_kv,
-                const std::map<std::string, int>& mask_windows = {}) {
+                const std::map<std::string, int>& mask_windows = {},
+                const ProducerMeta& producer = {}) {
     FILE* f = fopen(path.c_str(), "w");
     if (!f) {
         fprintf(stderr, "cannot write %s\n", path.c_str());
         return;
     }
-    fprintf(f, "{\n  \"format\": \"ov-cgraph-v1\",\n");
-    fprintf(f, "  \"source\": \"llama.cpp cb_eval\",\n");
-    fprintf(f, "  \"model\": \"");
+    fprintf(f, "{\n  \"format\": \"ov-cgraph-v2\",\n");
+    fprintf(f, "  \"producer\": {\n");
+    fprintf(f, "    \"project\": \"");
+    json_escape(f, producer.project);
+    fprintf(f, "\",\n    \"commit\": \"");
+    json_escape(f, producer.commit);
+    fprintf(f, "\",\n    \"ggml_version\": \"");
+    json_escape(f, producer.ggml_version);
+    fprintf(f, "\",\n    \"generator_commit\": \"");
+    json_escape(f, producer.generator_commit);
+    fprintf(f, "\"");
+    if (!producer.flags.empty()) {
+        fprintf(f, ",\n    \"flags\": {");
+        bool first_flag = true;
+        for (const auto& [k, v] : producer.flags) {
+            fprintf(f, "%s\"", first_flag ? "" : ", ");
+            json_escape(f, k);
+            fprintf(f, "\": \"");
+            json_escape(f, v);
+            fputc('"', f);
+            first_flag = false;
+        }
+        fputc('}', f);
+    }
+    fprintf(f, "\n  },\n");
+    fprintf(f, "  \"source\": \"");
+    json_escape(f, producer.source);
+    fprintf(f, "\",\n  \"model\": \"");
     json_escape(f, model);
     fprintf(f, "\",\n  \"architecture\": \"%s\",\n", arch.c_str());
     // Shapes are baked in, so the artifact is only valid for this configuration. Record it so a

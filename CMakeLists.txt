@@ -53,6 +53,52 @@ endif()
 
 find_package(Threads REQUIRED)   # static llama.cpp needs pthreads; dump_whisper linked it directly
 
+# Extract short git commit hash from a source directory, or "unknown" if unavailable.
+function(cgraph_git_rev out_var dir)
+    set(_rev "unknown")
+    if(dir AND EXISTS "${dir}")
+        execute_process(
+            COMMAND git -C "${dir}" rev-parse --short=12 HEAD
+            OUTPUT_VARIABLE _out
+            RESULT_VARIABLE _rc
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if(_rc EQUAL 0 AND _out)
+            set(_rev "${_out}")
+        endif()
+    endif()
+    set(${out_var} "${_rev}" PARENT_SCOPE)
+endfunction()
+
+# Extract GGML_VERSION_MAJOR.MINOR.PATCH from <ggml_dir>/CMakeLists.txt, or "unknown".
+function(cgraph_ggml_version out_var ggml_dir)
+    set(_ver "unknown")
+    set(_cmake "${ggml_dir}/CMakeLists.txt")
+    if(ggml_dir AND EXISTS "${_cmake}")
+        file(STRINGS "${_cmake}" _lines REGEX "set\\(GGML_VERSION_(MAJOR|MINOR|PATCH)[ \t]+[0-9]+\\)")
+        set(_maj "")
+        set(_min "")
+        set(_pat "")
+        foreach(_line ${_lines})
+            if(_line MATCHES "GGML_VERSION_MAJOR[ \t]+([0-9]+)")
+                set(_maj "${CMAKE_MATCH_1}")
+            elseif(_line MATCHES "GGML_VERSION_MINOR[ \t]+([0-9]+)")
+                set(_min "${CMAKE_MATCH_1}")
+            elseif(_line MATCHES "GGML_VERSION_PATCH[ \t]+([0-9]+)")
+                set(_pat "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+        if(NOT _maj STREQUAL "" AND NOT _min STREQUAL "" AND NOT _pat STREQUAL "")
+            set(_ver "${_maj}.${_min}.${_pat}")
+        endif()
+    endif()
+    set(${out_var} "${_ver}" PARENT_SCOPE)
+endfunction()
+
+cgraph_git_rev(OV_CGRAPH_GENERATOR_COMMIT "${CMAKE_CURRENT_SOURCE_DIR}")
+cgraph_git_rev(OV_CGRAPH_LLAMA_COMMIT "${LLAMA_CPP_DIR}")
+cgraph_ggml_version(OV_CGRAPH_LLAMA_GGML_VERSION "${LLAMA_CPP_DIR}/ggml")
+
 # Probe one library across the prebuilt layouts. Result vars: <out>_FLAT (no <Config> part:
 # Linux shared/static, Windows single-config), <out>_Release, <out>_Debug. The CACHE entry is
 # cleared first so a changed LLAMA_CPP_DIR/WHISPER_CPP_DIR never returns a stale result.
@@ -335,6 +381,10 @@ endif()
 # ---------------------------------------------------------------------------------------
 add_executable(dump_cgraph dump_cgraph.cpp)
 target_include_directories(dump_cgraph PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")   # cgraph_capture.hpp
+target_compile_definitions(dump_cgraph PRIVATE
+    "OV_CGRAPH_GENERATOR_COMMIT=\"${OV_CGRAPH_GENERATOR_COMMIT}\""
+    "OV_CGRAPH_PRODUCER_COMMIT=\"${OV_CGRAPH_LLAMA_COMMIT}\""
+    "OV_CGRAPH_GGML_VERSION=\"${OV_CGRAPH_LLAMA_GGML_VERSION}\"")
 target_link_libraries(dump_cgraph PRIVATE llama_cpp::llama)
 cgraph_copy_runtime_dlls(dump_cgraph CGRAPH_LLAMA_SHARED
     llama_cpp::llama llama_cpp::ggml llama_cpp::ggml-base llama_cpp::ggml-cpu)
@@ -342,6 +392,10 @@ cgraph_copy_runtime_dlls(dump_cgraph CGRAPH_LLAMA_SHARED
 if(CGRAPH_HAVE_MTMD)
     add_executable(dump_vision dump_vision.cpp)
     target_include_directories(dump_vision PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(dump_vision PRIVATE
+        "OV_CGRAPH_GENERATOR_COMMIT=\"${OV_CGRAPH_GENERATOR_COMMIT}\""
+        "OV_CGRAPH_PRODUCER_COMMIT=\"${OV_CGRAPH_LLAMA_COMMIT}\""
+        "OV_CGRAPH_GGML_VERSION=\"${OV_CGRAPH_LLAMA_GGML_VERSION}\"")
     target_link_libraries(dump_vision PRIVATE llama_cpp::mtmd)   # pulls llama+ggml transitively
     cgraph_copy_runtime_dlls(dump_vision CGRAPH_LLAMA_SHARED
         llama_cpp::llama llama_cpp::ggml llama_cpp::ggml-base llama_cpp::ggml-cpu llama_cpp::mtmd)
@@ -443,9 +497,16 @@ if(WHISPER_CPP_DIR)
         endif()
     endforeach()
 
+    cgraph_git_rev(OV_CGRAPH_WHISPER_COMMIT "${_W}")
+    cgraph_ggml_version(OV_CGRAPH_WHISPER_GGML_VERSION "${_W}/ggml")
+
     add_executable(dump_whisper dump_whisper.cpp "${_W}/src/aneforge/whisper-aneforge.cpp")
     target_include_directories(dump_whisper PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${_W}/include" "${_W}/src" "${_W}/ggml/include")
+    target_compile_definitions(dump_whisper PRIVATE
+        "OV_CGRAPH_GENERATOR_COMMIT=\"${OV_CGRAPH_GENERATOR_COMMIT}\""
+        "OV_CGRAPH_PRODUCER_COMMIT=\"${OV_CGRAPH_WHISPER_COMMIT}\""
+        "OV_CGRAPH_GGML_VERSION=\"${OV_CGRAPH_WHISPER_GGML_VERSION}\"")
     if(_wver)
         target_compile_definitions(dump_whisper PRIVATE "WHISPER_VERSION=\"${_wver}\"")
     elseif(NOT _wver_mentioned)

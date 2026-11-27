@@ -112,7 +112,10 @@ int main(int argc, char** argv) {
         return 6;
     }
 
-    cgraph::write_json(cap, out, mmproj, "vision", /*n_tokens=*/0, /*n_kv=*/0);
+    cgraph::ProducerMeta producer;
+    producer.project = "llama.cpp";
+    producer.source = "llama.cpp mtmd cb_eval";
+    cgraph::write_json(cap, out, mmproj, "vision", /*n_tokens=*/0, /*n_kv=*/0, {}, producer);
     cgraph::report(cap, "vision encoder + projector");
     printf("image size   : %dx%d\n", px, px);
     printf("wrote %s\n", out.c_str());

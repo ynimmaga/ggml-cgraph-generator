@@ -352,7 +352,20 @@ int main(int argc, char** argv) {
     // sliding window cannot be observed.
     const bool filled = !embd_mode && !token_embd_only && !no_fill && n_kv > n_tokens;
     const auto mask_windows = classify_swa_masks(cap, model, arch_buf, n_kv, filled);
-    write_json(cap, out, path, arch_buf, n_tokens, n_kv, mask_windows);
+    ProducerMeta producer;
+    producer.project = "llama.cpp";
+    producer.source = "llama.cpp cb_eval";
+    producer.flags["kv_type"] = ggml_type_name(kv_type);
+    if (no_fill) producer.flags["no_fill"] = "1";
+    if (getenv("NON_CAUSAL")) producer.flags["non_causal"] = "1";
+    if (all_logits) producer.flags["all_logits"] = "1";
+    if (vlm_embd_input) producer.flags["vlm_embd_input"] = "1";
+    if (token_embd_only) producer.flags["token_embd_only"] = "1";
+    if (embd_mode) {
+        const char* pool = getenv("DUMP_EMBEDDINGS");
+        producer.flags["embeddings"] = pool ? pool : "mean";
+    }
+    write_json(cap, out, path, arch_buf, n_tokens, n_kv, mask_windows, producer);
     if (ref_out) {
         write_ref(cap, ref_out);
         write_ref_inputs(std::string(ref_out) + ".inputs");
