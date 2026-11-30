@@ -524,20 +524,14 @@ inline void write_json(const Capture& cap, const std::string& path, const std::s
             fprintf(f, "%s\"%s\"", j ? ", " : "", n.input_type[j].c_str());
         }
         fprintf(f, "]");
-        // op_params is the raw ggml blob. Kept verbatim rather than decoded per op: the loader
-        // decodes it the same way ggml-decoder.cpp::compute_op_case already does, so there is
-        // exactly one place that knows the per-op layout.
-        int last = -1;
-        for (int k = 0; k < (int) (GGML_MAX_OP_PARAMS / sizeof(int32_t)); k++) {
-            if (n.op_params[k] != 0) last = k;
+        // op_params is the raw ggml blob. Emit all GGML_MAX_OP_PARAMS / 4 words verbatim (never
+        // trim trailing zeros) so a genuine trailing zero is replayed as 0 rather than a loader default.
+        constexpr int n_op_params = static_cast<int>(GGML_MAX_OP_PARAMS / sizeof(int32_t));
+        fprintf(f, ", \"op_params\": [");
+        for (int k = 0; k < n_op_params; k++) {
+            fprintf(f, "%s%d", k ? ", " : "", n.op_params[k]);
         }
-        if (last >= 0) {
-            fprintf(f, ", \"op_params\": [");
-            for (int k = 0; k <= last; k++) {
-                fprintf(f, "%s%d", k ? ", " : "", n.op_params[k]);
-            }
-            fprintf(f, "]");
-        }
+        fprintf(f, "]");
         fprintf(f, "}%s\n", i + 1 == cap.nodes.size() ? "" : ",");
     }
     fprintf(f, "  ]\n}\n");
