@@ -8,6 +8,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -89,6 +90,9 @@ struct Capture {
         // Value of a constant input (see is_constant_input), written into the artifact so the
         // runtime does not need the producer's code to recreate it.
         std::vector<uint8_t> data;
+        // Value the producer filled into a per-step input for the captured pass. Not written to
+        // the artifact; the dumper checks each input recipe against it (see dump_cgraph).
+        std::vector<uint8_t> value;
     };
     // Some graph inputs are not per-step data but constants the producer fills once -- e.g.
     // llama.cpp's Hadamard rotation matrices (attn_inp_k_rot / attn_inp_v_rot) used with a
@@ -117,6 +121,10 @@ struct Capture {
         if (generated || (l.is_input && t->buffer && is_constant_input && is_constant_input(t))) {
             l.data.resize(ggml_nbytes(t));
             ggml_backend_tensor_get(t, l.data.data(), 0, l.data.size());
+        } else if (l.is_input && t->buffer) {
+            // Inputs are filled before the scheduler hands over the first node that reads them.
+            l.value.resize(ggml_nbytes(t));
+            ggml_backend_tensor_get(t, l.value.data(), 0, l.value.size());
         }
         leaves.emplace(id, std::move(l));
     }
@@ -396,9 +404,38 @@ struct ProducerMeta {
     std::map<std::string, std::string> flags;
 };
 
+// How the runtime must fill one per-step graph input: a kind the runtime implements, plus the
+// kind's parameters as a JSON object (written verbatim). Every non-constant input leaf of an
+// artifact has exactly one; the loader rejects an artifact with an input it cannot fill.
+struct InputRecipe {
+    std::string kind;
+    std::string params = "{}";
+};
+
+// Recipes for a dumper whose producer names each per-step input itself (whisper.cpp through
+// dump_whisper, the mtmd vision tower, stable-diffusion.cpp's DiT): `by_name` maps an input's ggml
+// name to its recipe. Returns false, naming the input on stderr, when the graph has a per-step
+// input the table does not cover.
+inline bool recipes_by_name(const Capture& cap, const std::map<std::string, InputRecipe>& by_name,
+                            std::map<std::string, InputRecipe>& out) {
+    bool ok = true;
+    for (const auto& [id, l] : cap.leaves) {
+        if (!l.is_input || !l.data.empty()) continue;
+        const auto r = by_name.find(l.name);
+        if (r == by_name.end()) {
+            fprintf(stderr, "input recipe: leaf %s (name '%s', %s): no recipe for this input\n", id.c_str(),
+                    l.name.c_str(), l.type.c_str());
+            ok = false;
+            continue;
+        }
+        out[id] = r->second;
+    }
+    return ok;
+}
+
 inline void write_json(const Capture& cap, const std::string& path, const std::string& model,
                 const std::string& arch, int n_tokens, int n_kv,
-                const std::map<std::string, int>& mask_windows = {},
+                const std::map<std::string, InputRecipe>& recipes,
                 const ProducerMeta& producer = {}) {
     FILE* f = fopen(path.c_str(), "w");
     if (!f) {
@@ -438,22 +475,20 @@ inline void write_json(const Capture& cap, const std::string& path, const std::s
     // Shapes are baked in, so the artifact is only valid for this configuration. Record it so a
     // loader can refuse a mismatch rather than produce silent nonsense.
     fprintf(f, "  \"n_tokens\": %d,\n  \"n_kv\": %d,\n", n_tokens, n_kv);
-    // Sliding-window attention: which mask leaf is the windowed one and how wide its window is.
-    // Omitted entirely when no SWA mask is observable in this dump, so artifacts of full-window
-    // models are unchanged.
-    if (!mask_windows.empty()) {
-        fprintf(f, "  \"mask_roles\": {\n");
-        bool first = true;
-        for (const auto& [id, w] : mask_windows) {
-            fprintf(f, "%s    \"", first ? "" : ",\n");
-            json_escape(f, id);
-            fprintf(f, "\": {\"role\": \"kq_mask_swa\", \"window\": %d}", w);
-            first = false;
-        }
-        fprintf(f, "\n  },\n");
-    }
-    fprintf(f, "  \"weights\": {\n");
+    // Leaf id -> how the runtime fills that input each step (see InputRecipe).
+    fprintf(f, "  \"input_recipes\": {");
     bool first = true;
+    for (const auto& [id, r] : recipes) {
+        fprintf(f, "%s\n    \"", first ? "" : ",");
+        json_escape(f, id);
+        fprintf(f, "\": {\"kind\": \"");
+        json_escape(f, r.kind);
+        fprintf(f, "\", \"params\": %s}", r.params.c_str());
+        first = false;
+    }
+    fprintf(f, "%s},\n", first ? "" : "\n  ");
+    fprintf(f, "  \"weights\": {\n");
+    first = true;
     for (const auto& w : cap.weights) {
         fprintf(f, "%s    \"", first ? "" : ",\n");
         json_escape(f, w.first);

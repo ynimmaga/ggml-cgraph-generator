@@ -59,6 +59,29 @@ void name_caches(whisper_state& st) {
     ggml_set_name(st.kv_pad.v, "cache_v_pad");
 }
 
+// whisper.cpp (and capture_decoder, for inp_kv_idx) names every per-step graph input; each gets the
+// input recipe the runtime fills it with.
+const std::map<std::string, cgraph::InputRecipe> kWhisperRecipes = {
+    {"mel", {"audio_features"}},
+    {"embd_enc", {"encoder_states"}},
+    {"embd", {"token_ids"}},
+    {"position", {"learned_positions"}},
+    {"inp_kv_idx", {"kv_idx"}},
+    {"KQ_mask", {"causal_mask", "{\"window\": 0, \"alibi\": false}"}},
+};
+
+// write_json with the graph's input recipes; false (nothing written) if an input has none.
+bool write_artifact(const cgraph::Capture& cap, const std::string& out, const std::string& model_path,
+                    const char* arch, int n_tokens, int n_kv, const cgraph::ProducerMeta& producer) {
+    std::map<std::string, cgraph::InputRecipe> recipes;
+    if (!cgraph::recipes_by_name(cap, kWhisperRecipes, recipes)) {
+        fprintf(stderr, "cannot write %s: a graph input has no input recipe\n", out.c_str());
+        return false;
+    }
+    cgraph::write_json(cap, out, model_path, arch, n_tokens, n_kv, recipes, producer);
+    return true;
+}
+
 void capture_graph(cgraph::Capture& cap, ggml_cgraph* gf) {
     for (int i = 0; i < ggml_graph_n_nodes(gf); i++) {
         cgraph::eval_cb(ggml_graph_node(gf, i), true, &cap);
@@ -256,7 +279,9 @@ int main(int argc, char** argv) {
             // Stop at the encoder output (embd_enc, [n_state, n_audio_ctx]); the cross K/V
             // projection becomes its own artifact that takes embd_enc as an input.
             const std::string out = prefix + ".encoder.json";
-            cgraph::write_json(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0, {}, whisper_producer);
+            if (!write_artifact(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0, whisper_producer)) {
+                return 6;
+            }
             cgraph::report(cap, "whisper encoder (conv + encoder)");
             printf("wrote %s\n\n", out.c_str());
 
@@ -273,13 +298,17 @@ int main(int argc, char** argv) {
             st->embd_enc = enc_out;
             ggml_free(leaf_ctx);
             const std::string cross_out = prefix + ".cross.json";
-            cgraph::write_json(cross, cross_out, model_path, "whisper-cross", /*n_tokens=*/0, /*n_kv=*/0, {}, whisper_producer);
+            if (!write_artifact(cross, cross_out, model_path, "whisper-cross", /*n_tokens=*/0, /*n_kv=*/0, whisper_producer)) {
+                return 6;
+            }
             cgraph::report(cross, "whisper cross-attention K/V");
             printf("wrote %s\n\n", cross_out.c_str());
         } else {
             capture_graph(cap, whisper_build_graph_cross(*ctx, *st));
             const std::string out = prefix + ".encoder.json";
-            cgraph::write_json(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0, {}, whisper_producer);
+            if (!write_artifact(cap, out, model_path, "whisper-encoder", /*n_tokens=*/0, /*n_kv=*/0, whisper_producer)) {
+                return 6;
+            }
             cgraph::report(cap, "whisper encoder (conv + encoder + cross K/V)");
             printf("wrote %s\n\n", out.c_str());
         }
@@ -312,8 +341,10 @@ int main(int argc, char** argv) {
             dec_producer.flags["cross_qk"] = "1";
         }
         const std::string out = prefix + ".decoder.json";
-        cgraph::write_json(cap, out, model_path, "whisper-decoder", n_tokens,
-                           static_cast<int>(st->kv_self.size), {}, dec_producer);
+        if (!write_artifact(cap, out, model_path, "whisper-decoder", n_tokens, static_cast<int>(st->kv_self.size),
+                            dec_producer)) {
+            return 6;
+        }
         cgraph::report(cap, "whisper decoder (1 token)");
         printf("kv cells     : %d (positions < n_text_ctx = %d)\n", st->kv_self.size,
                hp.n_text_ctx);

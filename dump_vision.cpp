@@ -47,11 +47,12 @@ int main(int argc, char** argv) {
 
     cgraph::Capture cap;
     // Index inputs of the vision tower (positional-embedding rows, which patch rows to keep past a
-    // class token) depend only on the resolution, which the artifact already fixes: record their
-    // values so a runtime does not have to know each projector's convention.
+    // class token) and MiniCPM-V's resampler position table (omega, pos_w, pos_h: sin-cos frequencies
+    // and the patch grid coordinates) depend only on the resolution, which the artifact already fixes:
+    // record their values so a runtime does not have to know each projector's convention.
     cap.is_constant_input = [](const ggml_tensor* t) {
         const std::string n = ggml_get_name(t);
-        return n == "positions" || n == "patches";
+        return n == "positions" || n == "patches" || n == "omega" || n == "pos_w" || n == "pos_h";
     };
     auto cp = mtmd_context_params_default();
     cp.use_gpu = false;  // topology, not performance
@@ -115,7 +116,12 @@ int main(int argc, char** argv) {
     cgraph::ProducerMeta producer;
     producer.project = "llama.cpp";
     producer.source = "llama.cpp mtmd cb_eval";
-    cgraph::write_json(cap, out, mmproj, "vision", /*n_tokens=*/0, /*n_kv=*/0, {}, producer);
+    std::map<std::string, cgraph::InputRecipe> recipes;
+    if (!cgraph::recipes_by_name(cap, {{"inp_raw", {"image"}}}, recipes)) {
+        fprintf(stderr, "cannot write %s: the vision graph has an input with no recipe\n", out.c_str());
+        return 7;
+    }
+    cgraph::write_json(cap, out, mmproj, "vision", /*n_tokens=*/0, /*n_kv=*/0, recipes, producer);
     cgraph::report(cap, "vision encoder + projector");
     printf("image size   : %dx%d\n", px, px);
     printf("wrote %s\n", out.c_str());

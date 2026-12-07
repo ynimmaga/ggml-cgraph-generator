@@ -2,7 +2,7 @@ diff --git a/src/core/ggml_runner.cpp b/src/core/ggml_runner.cpp
 index 1efcb9f..83791b4 100644
 --- a/src/core/ggml_runner.cpp
 +++ b/src/core/ggml_runner.cpp
-@@ -759,7 +759,61 @@ bool GGMLRunner::fits(const std::vector<DeviceMemoryRequest>& requests,
+@@ -759,7 +759,76 @@ bool GGMLRunner::fits(const std::vector<DeviceMemoryRequest>& requests,
      return true;
  }
  
@@ -12,6 +12,16 @@ index 1efcb9f..83791b4 100644
 +// the DiT inputs named in qwen_image_2_1.hpp stay inputs (unless OV_CGRAPH_BAKED=1); every other input is a constant
 +static bool ov_is_constant_input(const ggml_tensor* t) {
 +    return getenv("OV_CGRAPH_BAKED") != nullptr || strncmp(ggml_get_name(t), "dit_", 4) != 0;
++}
++
++// input recipes of the named DiT inputs; the parameters are Qwen-Image 2.1's (packed latent channels per
++// token, the Qwen3-VL text-encoder width, the attention head width)
++static std::map<std::string, cgraph::InputRecipe> ov_dit_recipes() {
++    return {{"dit_latent", {"dit_latent", "{\"channels\": 64}"}},
++            {"dit_context", {"dit_context", "{\"context\": 4096}"}},
++            {"dit_timestep", {"dit_timestep"}},
++            {"dit_pe", {"dit_pe", "{\"head_dim\": 128}"}},
++            {"dit_mask_0", {"dit_text_mask"}}};
 +}
 +
 +// ov-cgraph: OV_CGRAPH_OUT=<file> [OV_CGRAPH_RUNNER=<desc>] [OV_CGRAPH_CALL=<n>] writes the n-th graph of that runner
@@ -33,7 +43,12 @@ index 1efcb9f..83791b4 100644
 +    for (int i = 0; i < n; i++) {
 +        cgraph::eval_cb(ggml_graph_node(graph, i), true, &cap);
 +    }
-+    cgraph::write_json(cap, out, desc, desc, 0, 0);
++    std::map<std::string, cgraph::InputRecipe> recipes;
++    if (!cgraph::recipes_by_name(cap, ov_dit_recipes(), recipes)) {
++        fprintf(stderr, "[ov-cgraph] %s: a graph input has no input recipe; nothing written\n", out);
++        return false;
++    }
++    cgraph::write_json(cap, out, desc, desc, 0, 0, recipes);
 +    fprintf(stderr, "[ov-cgraph] wrote %s: %d nodes\n", out, n);
 +    return true;
 +}
@@ -64,14 +79,16 @@ index 1efcb9f..83791b4 100644
      if (sd_backend_is_cpu(runtime_backend)) {
          sd_backend_cpu_set_n_threads(runtime_backend, n_threads);
      }
-@@ -780,6 +834,16 @@ bool GGMLRunner::execute_segment(ggml_cgraph* graph, int n_threads) {
+@@ -780,6 +849,18 @@ bool GGMLRunner::execute_segment(ggml_cgraph* graph, int n_threads) {
                                                               sd_get_backend_eval_callback_data());
      }
      workspace_.synchronize();
 +    if (ov_ref) {
 +        sd_set_backend_eval_callback(nullptr, nullptr);
 +        const std::string base = getenv("OV_CGRAPH_OUT");
-+        cgraph::write_json(ov_ref_cap, base, "qwen_image_2_1", "qwen_image_2_1", 0, 0);
++        std::map<std::string, cgraph::InputRecipe> ov_ref_recipes;
++        cgraph::recipes_by_name(ov_ref_cap, ov_dit_recipes(), ov_ref_recipes);
++        cgraph::write_json(ov_ref_cap, base, "qwen_image_2_1", "qwen_image_2_1", 0, 0, ov_ref_recipes);
 +        cgraph::write_ref(ov_ref_cap, base + ".values");
 +        cgraph::write_ref_inputs(base + ".values.inputs");
 +    }
