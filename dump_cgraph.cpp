@@ -378,7 +378,14 @@ private:
             r.params = "{\"hidden\": " + std::to_string(l.ne[0]) + "}";
             return true;
         }
-        if (n == "pos_bucket_enc") {
+        // llama.cpp 64a155d24 leaves the encoder's bucket input unnamed, so also match it by its use:
+        // GET_ROWS rows of the relative-position bias table (enc.blk.N.attn_rel_b.weight).
+        const Use* rel_b = used_as(l.id, "GGML_OP_GET_ROWS", 1);
+        if (rel_b && (!m_cap.weights.count(rel_b->node->inputs[0]) ||
+                      m_cap.weight_names.at(rel_b->node->inputs[0]).find("attn_rel_b") == std::string::npos)) {
+            rel_b = nullptr;
+        }
+        if (n == "pos_bucket_enc" || rel_b) {
             int64_t buckets = 0;
             if (!m_meta.get_i64(m_arch + ".attention.relative_buckets_count", buckets) || buckets <= 0) {
                 why = "T5 relative-position buckets, but the GGUF has no " + m_arch + ".attention.relative_buckets_count";
