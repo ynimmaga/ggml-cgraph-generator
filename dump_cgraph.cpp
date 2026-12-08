@@ -120,7 +120,9 @@ std::map<std::string, int> classify_swa_masks(const Capture& cap, llama_model* m
     std::map<std::string, int> out;  // leaf id -> window
     if (!filled) return out;         // position-0 dump: the window is not observable
     for (const auto& [t, vals] : cap.mask_values) {
-        if (t->ne[0] < n_kv || t->ne[1] < 1) {
+        // rows are read with stride n_kv below; a mask of another width (n_kv not a multiple of
+        // llama.cpp's 256 padding) is left unmarked and the recipe check reports it
+        if (t->ne[0] != n_kv || t->ne[1] < 1) {
             continue;
         }
         const int64_t rows = t->ne[1];
@@ -277,10 +279,11 @@ int32_t t5_bucket(int32_t x, int32_t y, int32_t n_buckets, int64_t max_distance)
     int32_t rel = x - y;
     int32_t bucket = (rel > 0) * n_buckets;
     rel = std::abs(rel);
+    if (rel < max_exact) return bucket + rel;  // before the log: log(0) is -inf, and casting it to int is UB
     int32_t large = static_cast<int32_t>(std::floor(
         max_exact + std::log(1.0 * rel / max_exact) * (n_buckets - max_exact) / std::log(1.0 * max_distance / max_exact)));
     large = std::min<int32_t>(large, n_buckets - 1);
-    return bucket + (rel < max_exact ? rel : large);
+    return bucket + large;
 }
 
 struct Use {
@@ -742,6 +745,12 @@ int main(int argc, char** argv) {
     // instead of 1, so a caller can feed a whole prompt in one graph invocation rather than
     // stepping it. Every node's ne[]/nb[] is then baked in for exactly N, same as n_kv.
     const int n_tokens = getenv("N_TOKENS") ? atoi(getenv("N_TOKENS")) : 1;
+    // NON_CAUSAL=1 (below): no input recipe describes a decoder mask that sees later rows of its own batch.
+    if (getenv("NON_CAUSAL") && !embd_mode && n_tokens > 1) {
+        fprintf(stderr, "NON_CAUSAL=1 with N_TOKENS > 1 is not supported: no input recipe kind describes a "
+                        "non-causal decoder mask\n");
+        return 1;
+    }
     // Continuous-batching decode: llama_batch_get_one only requests logits for the LAST row,
     // so the dumped graph's lm_head only ever produces one row. ALL_LOGITS requests every row's
     // logits, so N independent sequences occupying the N rows can each sample their own next
@@ -950,9 +959,9 @@ int main(int argc, char** argv) {
         fprintf(stderr, "no GET_ROWS(token_embd.weight, ...) in the graph\n");
         return 5;
     }
-    // Same condition as the fill decode above: without it the deepest row is position 0 and the
-    // sliding window cannot be observed.
-    const bool filled = !embd_mode && !token_embd_only && !no_fill && n_kv > n_tokens;
+    // The deepest row must sit at position n_kv-1 to observe the sliding window: after the fill
+    // decode above, or when the batch itself spans the whole context (n_kv == n_tokens).
+    const bool filled = !embd_mode && !token_embd_only && !no_fill && n_kv >= n_tokens;
     const auto mask_windows = classify_swa_masks(cap, model, arch_buf, n_kv, filled);
     std::map<std::string, InputRecipe> recipes;
     {

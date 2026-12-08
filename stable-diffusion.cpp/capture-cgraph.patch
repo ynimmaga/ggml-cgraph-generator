@@ -79,7 +79,7 @@ index 1efcb9f..83791b4 100644
      if (sd_backend_is_cpu(runtime_backend)) {
          sd_backend_cpu_set_n_threads(runtime_backend, n_threads);
      }
-@@ -780,6 +849,18 @@ bool GGMLRunner::execute_segment(ggml_cgraph* graph, int n_threads) {
+@@ -780,6 +849,21 @@ bool GGMLRunner::execute_segment(ggml_cgraph* graph, int n_threads) {
                                                               sd_get_backend_eval_callback_data());
      }
      workspace_.synchronize();
@@ -87,10 +87,13 @@ index 1efcb9f..83791b4 100644
 +        sd_set_backend_eval_callback(nullptr, nullptr);
 +        const std::string base = getenv("OV_CGRAPH_OUT");
 +        std::map<std::string, cgraph::InputRecipe> ov_ref_recipes;
-+        cgraph::recipes_by_name(ov_ref_cap, ov_dit_recipes(), ov_ref_recipes);
-+        cgraph::write_json(ov_ref_cap, base, "qwen_image_2_1", "qwen_image_2_1", 0, 0, ov_ref_recipes);
-+        cgraph::write_ref(ov_ref_cap, base + ".values");
-+        cgraph::write_ref_inputs(base + ".values.inputs");
++        if (!cgraph::recipes_by_name(ov_ref_cap, ov_dit_recipes(), ov_ref_recipes)) {
++            fprintf(stderr, "[ov-cgraph] %s: a graph input has no input recipe; reference not written\n", base.c_str());
++        } else {
++            cgraph::write_json(ov_ref_cap, base, "qwen_image_2_1", "qwen_image_2_1", 0, 0, ov_ref_recipes);
++            cgraph::write_ref(ov_ref_cap, base + ".values");
++            cgraph::write_ref_inputs(base + ".values.inputs");
++        }
 +    }
 +    if (ov_captured && status == GGML_STATUS_SUCCESS) {
 +        ov_write_output((std::string(getenv("OV_CGRAPH_OUT")) + ".ref").c_str(), graph);
