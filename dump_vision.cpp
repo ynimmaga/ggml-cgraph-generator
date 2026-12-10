@@ -1,5 +1,5 @@
 // Offline tool: dump the VISION TOWER cgraph of a llama.cpp VLM (mmproj) to the same
-// "ov-cgraph-v1" artifact the text-side dumper produces.
+// "ov-cgraph-v2" artifact the text-side dumper produces.
 //
 // A llama.cpp VLM is three pieces: (1) image preprocessing -- plain C++ in clip.cpp, not a
 // graph, so it cannot be dumped; (2) vision encoder + projector -- a ggml_cgraph, captured

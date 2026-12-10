@@ -1,4 +1,4 @@
-// Offline tool: dump a whisper.cpp speech-recognition model to "ov-cgraph-v1" artifacts plus a
+// Offline tool: dump a whisper.cpp speech-recognition model to "ov-cgraph-v2" artifacts plus a
 // GGUF of its weights, so a ggml runtime can replay it with no whisper.cpp present.
 //
 // Outputs (all from one whisper.cpp ggml-*.bin model):

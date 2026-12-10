@@ -178,21 +178,27 @@ How it differs from the llama.cpp dumpers, and why:
   indexed by an `inp_kv_idx` input — the form llama.cpp graphs already use. The console prints how
   many stores were rewritten (2 × decoder layers).
 
-## Output format (`"ov-cgraph-v1"`)
+## Output format (`"ov-cgraph-v2"`)
+
+Field rules, the supported producer/ggml versions, and how the format may change are in
+[docs/ARTIFACT_VERSIONING.md](docs/ARTIFACT_VERSIONING.md).
 
 Top-level JSON object:
 
 ```jsonc
 {
-  "format": "ov-cgraph-v1",
+  "format": "ov-cgraph-v2",
+  "producer": {"project": "llama.cpp", "commit": "...", "ggml_version": "...",
+               "generator_commit": "...", "flags": {"kv_type": "f16"}},
   "source": "llama.cpp cb_eval",
   "model": "...", "architecture": "...",
   "n_tokens": 4, "n_kv": 256,           // baked-in shape parameters, see below
+  "input_recipes": { "<leaf id>": {"kind": "...", "params": {...}} },
   "weights": { "<id>": {"type": "...", "gguf_name": "..."} },
   "leaves":  [ {"id", "name", "type", "ne", "nb", "is_input", "has_buffer"} ],
   "nodes":   [ {"op", "id", "name", "type", "ne", "nb",
                 "inputs": ["<id>", ...], "input_ne", "input_type",
-                "op_params": [...], "view_src", "view_offs"} ]
+                "op_params": [16 words], "view_src", "view_offs"} ]
 }
 ```
 
@@ -203,13 +209,13 @@ Two design choices a consumer needs to know about:
   *both* named `Qcur-0` in the live graph. A name-keyed rebuild silently drops nodes.
   `id` is a synthetic, always-unique identifier this tool assigns by interning tensor
   *pointers*, not names; `name` is kept alongside purely for human readability.
-- **Graph inputs are identified by which op consumes them, not by name.** llama.cpp
-  leaves most inputs auto-named (`leaf_5`, `leaf_11`, ...). A consumer recovers each
-  input's *role* from context: the tensor feeding `GGML_OP_ROPE`'s second input is the
-  position stream; the one feeding `GGML_OP_SET_ROWS`'s second input is a KV
-  cache row index; the one feeding `GGML_OP_FLASH_ATTN_EXT`'s fourth input is the
-  attention mask; and so on. `leaves[].is_input` marks which leaves are genuine
-  runtime inputs (as opposed to weights or KV caches).
+- **Every per-step graph input carries an input recipe.** `input_recipes` maps each
+  non-constant `is_input` leaf, by its unique `id`, to a `kind` (what the runtime writes
+  into it each step) and the kind's `params`. `dump_cgraph` checks every recipe against
+  the values llama.cpp itself filled in and refuses to write the artifact if one does not
+  match. A consumer fills inputs from the recipes, not by guessing roles from the ops
+  that consume them. `leaves[].is_input` marks which leaves are genuine runtime inputs
+  (as opposed to weights or KV caches).
 - `weights` maps a node `id` to the literal tensor name inside the original `.gguf` —
   a consumer resolves the weight by re-reading that file, rather than this tool
   embedding weight *values* into the JSON (which would make every dump as large as the
