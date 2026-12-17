@@ -42,10 +42,11 @@ All other artifacts load with a warning (section 3) and are best-effort.
 
 | Component | Version | Status | Notes |
 | :-- | :-- | :-- | :-- |
-| Runtime ggml (`OV_GGML_GIT_TAG` in OpenVINO `thirdparty/ggml/CMakeLists.txt`) | `v0.23.0` | pinned | Linked statically into `openvino_ggml_cgraph_loader`, with the patches in `thirdparty/ggml/patches/` (`ggml-max-name.patch`: `GGML_MAX_NAME >= 128`; `ggml-ptq1_0.patch`: `GGML_TYPE_PTQ1_0`; `ggml-vk-host-read-barrier.patch`). |
-| llama.cpp (`dump_cgraph`, `dump_vision`) | `64a155d24` (ggml `0.23.0`) | **supported** | Decoder, embedding, VLM decoder, vision tower. The dump runs on CPU only (`op_offload = false`). |
-| llama.cpp, other commits (e.g. `dd6b945be`, ggml `0.29.0`) | any | warning-only | Loads with the ggml version warning; not verified. |
-| whisper.cpp (`dump_whisper`) | `d2c6f05a` (ggml `0.29.0`) | warning-only | Encoder, decoder, optional split cross-attention. Tested at this commit, but its ggml differs from the runtime's. |
+| Runtime ggml (`OV_GGML_GIT_TAG` in OpenVINO `thirdparty/ggml/CMakeLists.txt`) | `v0.29.0` | pinned | Since 2026-12-17 (`v0.23.0` before). Linked statically into `openvino_ggml_cgraph_loader`, with the patches in `thirdparty/ggml/patches/` (`ggml-max-name.patch`: `GGML_MAX_NAME >= 128`; `ggml-ptq1_0.patch`: `GGML_TYPE_PTQ1_0`; `ggml-vk-host-read-barrier.patch`), rebased onto `v0.29.0`. |
+| llama.cpp (`dump_cgraph`, `dump_vision`) | `dd6b945be` (ggml `0.29.0`) | candidate | Since 2026-12-17; the `ov_ggml` reference tree. The generator builds against it without source changes. Decoder graphs verified on the Intel iGPU (Vulkan) for Llama-3.2-1B, Qwen3.5-0.8B (recurrent), Gemma-4-E2B and Gemma-4-E4B: KLD at 512 context matches llama.cpp, and the performance runs load all bucket and KV-window graphs. Not verified: embedding, VLM decoder, vision tower, other architectures. Known issue: Gemma-4 beyond the 512-token SWA window (4K context) differs from llama.cpp (mean KLD 0.003 to 0.006), cause not found. The dump runs on CPU only (`op_offload = false`). |
+| llama.cpp `64a155d24` (ggml `0.23.0`) | `64a155d24` | warning-only | The supported producer for the `v0.23.0` runtime until 2026-12-17. Its artifacts now load with the ggml version warning; re-dump them with `dd6b945be`. |
+| llama.cpp, other commits | any | warning-only | Loads with the ggml version warning when its ggml differs; not verified. |
+| whisper.cpp (`dump_whisper`) | `d2c6f05a` (ggml `0.29.0`) | warning-only | Encoder, decoder, optional split cross-attention. Tested at this commit against the `v0.23.0` runtime; its ggml version now matches the runtime, but it has not been re-tested with the `v0.29.0` runtime. |
 | stable-diffusion.cpp (`stable-diffusion.cpp/capture-cgraph.patch`) | patched DiT capture | warning-only | The patch calls `write_json` without producer metadata, so `project`, `commit` and `ggml_version` are `"unknown"` and the loader always warns. |
 
 Building against a prebuilt ggml (`-Dggml_DIR=...`): OpenVINO's CMake configure step checks for
