@@ -101,6 +101,8 @@ Four environment variables switch which graph gets dumped:
 | `DUMP_EMBEDDINGS=1` | Dump an embedding/encoder graph instead of a causal decoder: non-causal (bidirectional) attention and a pooling head, as llama.cpp builds when the context is created in embedding mode. For BERT-family models (embedding, reranking). |
 | `DUMP_VLM_DECODER=1` | Dump a decoder that takes embeddings (`llama_batch.embd`) as input instead of token ids — i.e. `GET_ROWS(token_embd, ids)` is replaced by a graph input. This is what a vision encoder's projected output, or any other externally-supplied embedding, plugs into. |
 
+`N_CTX=<n>` (optional, `n >= n_kv`) sets llama.cpp's context size separately from the KV window `n_kv`. Without it the context is `n_kv`. Use it for a small decode window that shares the KV cache of a wider main graph: set `N_CTX` to the main graph's `n_kv`, so context-dependent choices match the main graph — e.g. LongRoPE models (Phi-3/Phi-4) pick `rope_factors_long` only when the context exceeds `rope.scaling.original_context_length`. The fill, the attention mask width and the JSON `n_kv` still follow `n_kv`; the KV cache leaves get `n` rows. The value is recorded as `producer.flags["n_ctx"]` when it differs from `n_kv`.
+
 Examples:
 
 ```sh

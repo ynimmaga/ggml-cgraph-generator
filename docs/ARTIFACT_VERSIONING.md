@@ -16,7 +16,7 @@ Current format: **`ov-cgraph-v2`**.
 | `format` | always `"ov-cgraph-v2"` | must equal `"ov-cgraph-v2"`; `"ov-cgraph-v1"` gets a dedicated re-dump error |
 | `producer.project`, `.commit`, `.ggml_version` | from build-time defines (`OV_CGRAPH_PRODUCER_COMMIT`, `OV_CGRAPH_GGML_VERSION`); `"unknown"` when not set | required, non-empty strings |
 | `producer.generator_commit` | generator commit | optional |
-| `producer.flags` | string-to-string map, e.g. `{"kv_type": "f16"}` | optional |
+| `producer.flags` | string-to-string map, e.g. `{"kv_type": "f16"}`; `"n_ctx"` is present when the dump's llama.cpp context (`N_CTX`) differs from `n_kv` | optional |
 | `source`, `model`, `architecture` | descriptive strings | not checked |
 | `n_tokens`, `n_kv` | shape the graph was built for | optional; when present, must be an integer `>= 0` |
 | `input_recipes` | object keyed by leaf `id`: `{"kind": ..., "params": {...}}` | required; every non-constant `is_input` leaf must have one |

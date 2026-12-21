@@ -19,7 +19,9 @@
 // time. The artifact is therefore small. It is also SHAPE-STATIC: the graph is dumped for one
 // concrete (n_tokens, n_kv), which is baked into every node's dimensions. That is the central
 // trade of this approach versus OpenVINO's own builder.
+#include <cerrno>
 #include <cinttypes>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -745,6 +747,26 @@ int main(int argc, char** argv) {
     // instead of 1, so a caller can feed a whole prompt in one graph invocation rather than
     // stepping it. Every node's ne[]/nb[] is then baked in for exactly N, same as n_kv.
     const int n_tokens = getenv("N_TOKENS") ? atoi(getenv("N_TOKENS")) : 1;
+    // N_CTX=<n>: the llama.cpp context size (cparams.n_ctx), when it must differ from the graph's KV
+    // window n_kv. Context-dependent choices follow n_ctx -- e.g. LongRoPE's rope_factors_long/short
+    // (llama_model::get_rope_factors) -- while the fill, the mask width and the JSON n_kv still
+    // follow n_kv. A small decode window sharing the KV cache of a wider main graph must be dumped
+    // with N_CTX = that main graph's n_kv, or it can bind a different RoPE factor table.
+    int n_ctx = n_kv;
+    if (const char* nc = getenv("N_CTX")) {
+        char* end = nullptr;
+        errno = 0;
+        const long v = strtol(nc, &end, 10);
+        if (end == nc || *end != '\0' || errno == ERANGE || v <= 0 || v > INT_MAX) {
+            fprintf(stderr, "N_CTX='%s' is not a positive integer\n", nc);
+            return 1;
+        }
+        n_ctx = static_cast<int>(v);
+        if (n_ctx < n_kv || n_kv < n_tokens) {
+            fprintf(stderr, "N_CTX=%d needs N_CTX >= n_kv (%d) >= N_TOKENS (%d)\n", n_ctx, n_kv, n_tokens);
+            return 1;
+        }
+    }
     // NON_CAUSAL=1 (below): no input recipe describes a decoder mask that sees later rows of its own batch.
     if (getenv("NON_CAUSAL") && !embd_mode && n_tokens > 1) {
         fprintf(stderr, "NON_CAUSAL=1 with N_TOKENS > 1 is not supported: no input recipe kind describes a "
@@ -811,7 +833,7 @@ int main(int argc, char** argv) {
     }
 
     auto cp = llama_context_default_params();
-    cp.n_ctx = n_kv;
+    cp.n_ctx = n_ctx;
     cp.n_batch = n_kv;
     cp.n_ubatch = std::max<uint32_t>(cp.n_ubatch, n_tokens);
     // REF_OUT=<file>: also write llama.cpp's value of every node (see write_ref). Use NO_FILL=1 with it:
@@ -979,6 +1001,7 @@ int main(int argc, char** argv) {
     producer.source = "llama.cpp cb_eval";
     producer.flags["kv_type"] = ggml_type_name(kv_type);
     if (no_fill) producer.flags["no_fill"] = "1";
+    if (n_ctx != n_kv) producer.flags["n_ctx"] = std::to_string(n_ctx);
     if (getenv("NON_CAUSAL")) producer.flags["non_causal"] = "1";
     if (all_logits) producer.flags["all_logits"] = "1";
     if (vlm_embd_input) producer.flags["vlm_embd_input"] = "1";
@@ -1003,6 +1026,9 @@ int main(int argc, char** argv) {
     printf("mode         : %s\n", embd_mode ? "encoder (embeddings)" :
                                   vlm_embd_input ? "decoder (embedding-input, for VLM)" : "decoder");
     printf("architecture : %s\n", arch_buf);
+    if (n_ctx != n_kv) {
+        printf("n_kv / n_ctx : %d / %d\n", n_kv, n_ctx);
+    }
     printf("nodes        : %zu\n", cap.nodes.size());
     printf("weight leaves: %zu\n", cap.weights.size());
     size_t n_in = 0, n_cache = 0;
